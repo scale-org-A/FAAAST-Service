@@ -1,0 +1,46 @@
+
+{
+    "core":
+            {
+                "requestHandlerThreadPoolSize": 2,
+                "assetConnectionRetryInterval": 1000,
+                "assetConnectionReadMaxThreadPoolSize": 1000,
+                "assetConnectionWriteMaxThreadPoolSize": 1000,
+                "assetConnectionReadTimeout": 5000,
+                "validationOnLoad":
+                        {
+                            "validateConstraints": true,
+                            "idShortUniqueness": true,
+                            "identifierUniqueness": true
+                        },
+                "validationOnCreate":
+                        {
+                            "validateConstraints": false,
+                            "idShortUniqueness": true,
+                            "identifierUniqueness": true
+                        },
+                "validationOnUpdate":
+                        {
+                            "validateConstraints": false,
+                            "idShortUniqueness": true,
+                            "identifierUniqueness": true
+                        },
+                "minInflateRatio": 0.001,
+                "operationTimeout": 3600000
+            },
+    "assetConnections": [
+        {
+            "@class": "de.fraunhofer.iosb.ilt.faaast.service.assetconnection.fixtures.foo.FooConnection",
+            "valueProviders":
+                    {
+                        "[ModelRef](Property)Temperature":
+                                {
+                                    "readWriteMode": "READ_WRITE",
+                                    "property1": "some.opc.ua.node.id"
+                                }
+                    },
+            "property1": "tcp://localhost",
+            "property2": 1234
+        }
+    ]
+}

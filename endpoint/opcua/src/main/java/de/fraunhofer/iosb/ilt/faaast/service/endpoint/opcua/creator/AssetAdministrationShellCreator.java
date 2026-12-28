@@ -1,0 +1,272 @@
+/*
+ * Copyright (c) 2021 Fraunhofer IOSB, eine rechtlich nicht selbstaendige
+ * Einrichtung der Fraunhofer-Gesellschaft zur Foerderung der angewandten
+ * Forschung e.V.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.creator;
+
+import com.prosysopc.ua.StatusException;
+import com.prosysopc.ua.UaBrowseNamePath;
+import com.prosysopc.ua.UaQualifiedName;
+import com.prosysopc.ua.ValueRanks;
+import com.prosysopc.ua.nodes.UaNode;
+import com.prosysopc.ua.server.instantiation.TypeDefinitionBasedNodeBuilderConfiguration;
+import com.prosysopc.ua.stack.builtintypes.LocalizedText;
+import com.prosysopc.ua.stack.builtintypes.NodeId;
+import com.prosysopc.ua.stack.builtintypes.QualifiedName;
+import com.prosysopc.ua.stack.builtintypes.UnsignedInteger;
+import com.prosysopc.ua.stack.common.ServiceResultException;
+import com.prosysopc.ua.stack.core.AccessLevelType;
+import com.prosysopc.ua.types.opcua.BaseDataVariableType;
+import de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.ValueConverter;
+import de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.data.ObjectData;
+import de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.helper.UaHelper;
+import de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.nodemanager.AasServiceNodeManager;
+import de.fraunhofer.iosb.ilt.faaast.service.model.exception.AmbiguousElementException;
+import de.fraunhofer.iosb.ilt.faaast.service.util.EnvironmentHelper;
+import java.util.List;
+import opc.ua.aas.Ids;
+import opc.ua.aas.datatypes.AASAssetAdministrationShellCommonAttributes;
+import opc.ua.aas.datatypes.AASReference;
+import opc.ua.aas.objecttypes.AASAssetAdministrationShellType;
+import opc.ua.aas.objecttypes.AASAssetInformationType;
+import org.eclipse.digitaltwin.aas4j.v3.model.AssetAdministrationShell;
+import org.eclipse.digitaltwin.aas4j.v3.model.AssetInformation;
+import org.eclipse.digitaltwin.aas4j.v3.model.AssetKind;
+import org.eclipse.digitaltwin.aas4j.v3.model.Reference;
+import org.eclipse.digitaltwin.aas4j.v3.model.Resource;
+import org.eclipse.digitaltwin.aas4j.v3.model.SpecificAssetId;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+
+/**
+ * Helper class to create AssetAdministrationShells and integrate them into the OPC UA address space.
+ */
+public class AssetAdministrationShellCreator {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(AssetAdministrationShellCreator.class);
+
+    private AssetAdministrationShellCreator() {
+        throw new IllegalStateException("Class not instantiable");
+    }
+
+
+    /**
+     * Adds the given AssetAdministrationShell.
+     *
+     * @param node The UA node in which the IdentifierKeyValuePair should be created
+     * @param aas The desirted AssetAdministrationShell.
+     * @param nodeManager The corresponding Node Manager
+     * @throws StatusException If the operation fails
+     * @throws AmbiguousElementException if there are multiple matching elements in the environment
+     * @throws ServiceResultException If the operation fails
+     */
+    public static void addAssetAdministrationShell(UaNode node, AssetAdministrationShell aas, AasServiceNodeManager nodeManager)
+            throws StatusException, AmbiguousElementException, ServiceResultException {
+        TypeDefinitionBasedNodeBuilderConfiguration.Builder conf = TypeDefinitionBasedNodeBuilderConfiguration.builder();
+        Reference derivedFrom = aas.getDerivedFrom();
+        if (derivedFrom != null) {
+            UaBrowseNamePath bp = UaBrowseNamePath.from(Ids.AASAssetAdministrationShellType,
+                    UaQualifiedName.from(Ids.AASAssetAdministrationShellType.getNamespaceUri(), AASAssetAdministrationShellType.DERIVED_FROM));
+            conf.addOptional(bp);
+        }
+
+        nodeManager.setNodeBuilderConfiguration(conf.build());
+
+        String shortId = aas.getIdShort();
+        if ((shortId == null) || shortId.isEmpty()) {
+            shortId = "AAS";
+        }
+        QualifiedName browseName = UaQualifiedName.from(AasServiceNodeManager.NAMESPACE_URI, shortId).toQualifiedName(nodeManager.getNamespaceTable());
+        String displayName = "AAS:" + shortId;
+        NodeId nid = new NodeId(nodeManager.getNamespaceIndex(), shortId);
+        if (nodeManager.hasNode(nid)) {
+            // The NodeId already exists
+            nid = nodeManager.getDefaultNodeId();
+        }
+
+        AASAssetAdministrationShellType aasShell = nodeManager.createInstance(AASAssetAdministrationShellType.class, nid, browseName, new LocalizedText(displayName));
+        if (derivedFrom != null) {
+            aasShell.setDerivedFrom(ReferenceCreator.getAasReference(derivedFrom));
+        }
+
+        if (aasShell.getCommonAttributes() == null) {
+            aasShell.setCommonAttributes(new AASAssetAdministrationShellCommonAttributes());
+        }
+
+        // Identifiable
+        aasShell.getCommonAttributes().setIdentifiable(BaseDataCreator.getIdentifiable(aas));
+
+        // Referable
+        ReferableCreator.setReferableNodeData(aasShell, aas);
+
+        // HasDataSpecification
+        aasShell.getCommonAttributes().setHasDataSpecification(BaseDataCreator.getHasDataSpecification(aas));
+
+        // AssetInformation
+        AssetInformation assetInformation = aas.getAssetInformation();
+        addAssetInformation(aasShell, assetInformation, nodeManager);
+
+        // submodel references
+        List<Reference> submodelRefs = aas.getSubmodels();
+        addSubmodelReferences(aasShell, submodelRefs, nodeManager);
+
+        // add AAS to Environment
+        nodeManager.addNodeAndReference(node, aasShell, nodeManager.getNamespaceTable().toNodeId(Ids.AASHasAssetAdministrationShell));
+
+        nodeManager.addReferable(EnvironmentHelper.asReference(aas, nodeManager.getEnvironment()), new ObjectData(aas, aasShell));
+
+        aasShell.getCommonAttributesNode().setAccessLevel(AccessLevelType.of(AccessLevelType.Options.CurrentRead));
+    }
+
+
+    private static void addAssetInformation(AASAssetAdministrationShellType aasNode, AssetInformation assetInformation, AasServiceNodeManager nodeManager)
+            throws StatusException, ServiceResultException {
+        if (assetInformation == null) {
+            return;
+        }
+        else if (aasNode == null) {
+            throw new IllegalArgumentException("aasNode = null");
+        }
+
+        boolean created = false;
+        AASAssetInformationType assetInfoNode;
+        assetInfoNode = aasNode.getAssetInformationNode();
+        if (assetInfoNode == null) {
+            String displayName = "AssetInformation";
+            QualifiedName browseName = UaQualifiedName.from(Ids.AASSubmodelType.getNamespaceUri(), displayName)
+                    .toQualifiedName(nodeManager.getNamespaceTable());
+            NodeId nid = nodeManager.createNodeId(aasNode, browseName);
+            assetInfoNode = nodeManager.createInstance(AASAssetInformationType.class, nid, browseName, new LocalizedText(displayName));
+            created = true;
+        }
+
+        if (assetInfoNode != null) {
+            setAssetInformationData(assetInformation, assetInfoNode, nodeManager);
+
+            if (created) {
+                aasNode.addReference(assetInfoNode, nodeManager.getNamespaceTable().toNodeId(Ids.AASHasAttribute));
+            }
+        }
+    }
+
+
+    private static void setAssetInformationData(AssetInformation assetInformation, AASAssetInformationType assetInfoNode, AasServiceNodeManager nodeManager)
+            throws StatusException, ServiceResultException {
+        // AssetKind
+        AssetKind assetKind = assetInformation.getAssetKind();
+        if (assetKind != null) {
+            assetInfoNode.setAssetKind(ValueConverter.convertAssetKind(assetKind));
+        }
+
+        // AssetType 
+        String assetType = assetInformation.getAssetType();
+        if (assetType != null) {
+            if (assetInfoNode.getAssetTypeNode() == null) {
+                UaHelper.addStringUaVariable(assetInfoNode, nodeManager, AASAssetInformationType.ASSET_TYPE, assetType,
+                        Ids.AASAssetInformationType.getNamespaceUri(), nodeManager.getNamespaceTable().toNodeId(Ids.AASHasAttribute));
+            }
+            else {
+                assetInfoNode.setAssetType(assetType);
+            }
+        }
+
+        // DefaultThumbnail
+        Resource thumbnail = assetInformation.getDefaultThumbnail();
+        if (thumbnail != null) {
+            ResourceCreator.addAasResource(assetInfoNode, thumbnail, AASAssetInformationType.DEFAULT_THUMBNAIL, nodeManager);
+        }
+
+        // GlobalAssetId
+        String globalAssetId = assetInformation.getGlobalAssetId();
+        if (globalAssetId != null) {
+            if (assetInfoNode.getGlobalAssetIdNode() == null) {
+                UaHelper.addStringUaVariable(assetInfoNode, nodeManager, AASAssetInformationType.GLOBAL_ASSET_ID, globalAssetId,
+                        Ids.AASAssetInformationType.getNamespaceUri(), nodeManager.getNamespaceTable().toNodeId(Ids.AASHasAttribute));
+            }
+            else {
+                assetInfoNode.setGlobalAssetId(globalAssetId);
+            }
+        }
+
+        // SpecificAssetIds
+        List<SpecificAssetId> specificAssetIds = assetInformation.getSpecificAssetIds();
+        if ((specificAssetIds != null) && (!specificAssetIds.isEmpty())) {
+            addSpecificAssetIds(assetInfoNode, specificAssetIds, nodeManager);
+        }
+    }
+
+
+    private static void addSpecificAssetIds(AASAssetInformationType assetInfoNode, List<SpecificAssetId> list, AasServiceNodeManager nodeManager)
+            throws StatusException, ServiceResultException {
+        if (assetInfoNode == null) {
+            throw new IllegalArgumentException("assetInfoNode = null");
+        }
+        else if (list == null) {
+            throw new IllegalArgumentException("list = null");
+        }
+
+        String name = AASAssetInformationType.SPECIFIC_ASSET_ID;
+        LOGGER.debug("addSpecificAssetIds {}; to Node: {}", name, assetInfoNode);
+        BaseDataVariableType listNode = assetInfoNode.getSpecificAssetIdNode();
+        boolean created = false;
+
+        if (listNode == null) {
+            QualifiedName browseName = UaQualifiedName.from(Ids.AASAssetInformationType.getNamespaceUri(), name)
+                    .toQualifiedName(nodeManager.getNamespaceTable());
+            NodeId nid = nodeManager.createNodeId(assetInfoNode, browseName);
+            listNode = nodeManager.createInstance(BaseDataVariableType.class, nid, browseName, new LocalizedText(name));
+            created = true;
+        }
+
+        SpecificAssetIdCreator.addSpecificAssetIdList(listNode, list, nodeManager);
+
+        if (created) {
+            assetInfoNode.addReference(listNode, nodeManager.getNamespaceTable().toNodeId(Ids.AASHasAttribute));
+        }
+    }
+
+
+    private static void addSubmodelReferences(AASAssetAdministrationShellType node, List<Reference> submodelRefs, AasServiceNodeManager nodeManager)
+            throws StatusException, ServiceResultException {
+        if ((submodelRefs == null) || submodelRefs.isEmpty()) {
+            return;
+        }
+        else if (node == null) {
+            throw new IllegalArgumentException(AasServiceNodeManager.NODE_NULL);
+        }
+
+        String name = AASAssetAdministrationShellType.SUBMODEL;
+        BaseDataVariableType referenceListNode = node.getSubmodelNode();
+        LOGGER.debug("addSubmodelReferences: add {} Submodels to Node: {}", submodelRefs.size(), node);
+        if (referenceListNode == null) {
+            QualifiedName browseName = UaQualifiedName.from(Ids.AASAssetAdministrationShellType.getNamespaceUri(), name)
+                    .toQualifiedName(nodeManager.getNamespaceTable());
+            NodeId nid = nodeManager.createNodeId(node, browseName);
+            referenceListNode = nodeManager.createInstance(BaseDataVariableType.class, nid, browseName, new LocalizedText(name));
+            LOGGER.debug("addSubmodelReferences: add Node {} to Node {}", referenceListNode.getNodeId(), node.getNodeId());
+            node.addReference(referenceListNode, nodeManager.getNamespaceTable().toNodeId(Ids.AASHasAttribute));
+        }
+
+        List<AASReference> refList = ReferenceCreator.getAasReferences(submodelRefs);
+        if (!refList.isEmpty()) {
+            referenceListNode.setValueRank(ValueRanks.OneDimension);
+            referenceListNode.setArrayDimensions(new UnsignedInteger[] {
+                    UnsignedInteger.valueOf(refList.size())
+            });
+            referenceListNode.setValue(refList.toArray(AASReference[]::new));
+        }
+        referenceListNode.setAccessLevel(AccessLevelType.of(AccessLevelType.Options.CurrentRead));
+    }
+
+}

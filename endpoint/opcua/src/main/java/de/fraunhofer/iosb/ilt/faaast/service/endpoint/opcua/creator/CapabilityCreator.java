@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2021 Fraunhofer IOSB, eine rechtlich nicht selbstaendige
+ * Einrichtung der Fraunhofer-Gesellschaft zur Foerderung der angewandten
+ * Forschung e.V.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.creator;
+
+import com.prosysopc.ua.StatusException;
+import com.prosysopc.ua.UaQualifiedName;
+import com.prosysopc.ua.nodes.UaNode;
+import com.prosysopc.ua.stack.builtintypes.LocalizedText;
+import com.prosysopc.ua.stack.builtintypes.NodeId;
+import com.prosysopc.ua.stack.builtintypes.QualifiedName;
+import de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.data.ObjectData;
+import de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.nodemanager.AasServiceNodeManager;
+import opc.ua.aas.Ids;
+import opc.ua.aas.objecttypes.AASCapabilityType;
+import org.eclipse.digitaltwin.aas4j.v3.model.Capability;
+import org.eclipse.digitaltwin.aas4j.v3.model.Reference;
+import org.eclipse.digitaltwin.aas4j.v3.model.Submodel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+
+/**
+ * Helper class to create Capabilities and integrate them into the
+ * OPC UA address space.
+ */
+public class CapabilityCreator extends SubmodelElementCreator {
+    private static final Logger LOGGER = LoggerFactory.getLogger(CapabilityCreator.class);
+
+    /**
+     * Adds an AAS Capability to the given node.
+     *
+     * @param aasCapability The corresponding AAS Capability to add
+     * @param capabilityRef The AAS reference to the AAS Capability
+     * @param submodel The corresponding Submodel as parent object of the data element
+     * @param nodeManager The corresponding Node Manager
+     * @return The created node.
+     * @throws StatusException If the operation fails
+     */
+    public static UaNode createAasCapability(Capability aasCapability, Reference capabilityRef, Submodel submodel, AasServiceNodeManager nodeManager)
+            throws StatusException {
+        UaNode retval = null;
+        try {
+            if (aasCapability != null) {
+                String name = aasCapability.getIdShort();
+                if ((name == null) || name.isEmpty()) {
+                    name = getNameFromReference(capabilityRef);
+                }
+                QualifiedName browseName = UaQualifiedName.from(Ids.AASCapabilityType.getNamespaceUri(), name)
+                        .toQualifiedName(nodeManager.getNamespaceTable());
+                NodeId nid = nodeManager.getDefaultNodeId();
+                AASCapabilityType capabilityNode = nodeManager.createInstance(AASCapabilityType.class, nid, browseName, new LocalizedText(name));
+                addSubmodelElementBaseData(capabilityNode, aasCapability, nodeManager);
+
+                nodeManager.addReferable(capabilityRef, new ObjectData(aasCapability, capabilityNode, submodel));
+                retval = capabilityNode;
+            }
+        }
+        catch (Exception ex) {
+            LOGGER.error("createAasCapability Exception", ex);
+        }
+        return retval;
+    }
+
+}

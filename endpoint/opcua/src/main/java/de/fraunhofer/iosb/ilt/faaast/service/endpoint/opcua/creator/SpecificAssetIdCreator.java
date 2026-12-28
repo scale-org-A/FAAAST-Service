@@ -1,0 +1,96 @@
+/*
+ * Copyright (c) 2021 Fraunhofer IOSB, eine rechtlich nicht selbstaendige
+ * Einrichtung der Fraunhofer-Gesellschaft zur Foerderung der angewandten
+ * Forschung e.V.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package de.fraunhofer.iosb.ilt.faaast.service.endpoint.opcua.creator;
+
+import com.prosysopc.ua.StatusException;
+import com.prosysopc.ua.ValueRanks;
+import com.prosysopc.ua.server.NodeManagerUaNode;
+import com.prosysopc.ua.stack.builtintypes.UnsignedInteger;
+import com.prosysopc.ua.stack.common.ServiceResultException;
+import com.prosysopc.ua.types.opcua.BaseDataVariableType;
+import java.util.ArrayList;
+import java.util.List;
+import opc.ua.aas.DataTypeIds;
+import opc.ua.aas.datatypes.AASSpecificAssetId;
+import org.eclipse.digitaltwin.aas4j.v3.model.Reference;
+import org.eclipse.digitaltwin.aas4j.v3.model.SpecificAssetId;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+
+/**
+ * Helper class to create IdentifierKeyValuePairs and integrate them into the
+ * OPC UA address space.
+ */
+public class SpecificAssetIdCreator {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SpecificAssetIdCreator.class);
+
+    private SpecificAssetIdCreator() {
+        throw new IllegalStateException("Class not instantiable");
+    }
+
+
+    /**
+     * Adds a list of SpecificAssetIds to the given Node.
+     * 
+     * @param node The UA node in which the SpecificAssetId should be created
+     * @param specificAssetIds The desired list of SpecificAssetIds
+     * @param nodeManager The corresponding Node Manager
+     * @throws StatusException If the operation fails
+     * @throws ServiceResultException If an error occurs
+     */
+    public static void addSpecificAssetIdList(BaseDataVariableType node, List<SpecificAssetId> specificAssetIds, NodeManagerUaNode nodeManager)
+            throws StatusException, ServiceResultException {
+
+        List<AASSpecificAssetId> list = new ArrayList<>();
+        for (var specificAssetId: specificAssetIds) {
+            LOGGER.debug("addSpecificAssetIdList {}; to Node: {}", specificAssetId.getName(), node);
+            AASSpecificAssetId specificAssetIdNode = getSpecificAssetId(specificAssetId);
+            list.add(specificAssetIdNode);
+        }
+
+        node.setDataTypeId(nodeManager.getNamespaceTable().toNodeId(DataTypeIds.AASSpecificAssetId));
+        if (!list.isEmpty()) {
+            node.setValueRank(ValueRanks.OneDimension);
+            node.setArrayDimensions(new UnsignedInteger[] {
+                    UnsignedInteger.valueOf(list.size())
+            });
+            node.setValue(list.toArray(AASSpecificAssetId[]::new));
+        }
+    }
+
+
+    private static void setSpecificAssetIdData(AASSpecificAssetId specificAssetIdNode, SpecificAssetId aasIdentifierPair) {
+        // ExternalSubjectId
+        Reference externalSubjectId = aasIdentifierPair.getExternalSubjectId();
+        if (externalSubjectId != null) {
+            specificAssetIdNode.setExternalSubjectId(ReferenceCreator.getAasReference(externalSubjectId));
+        }
+
+        // Key
+        specificAssetIdNode.setName(aasIdentifierPair.getName());
+
+        // Value
+        specificAssetIdNode.setValue(aasIdentifierPair.getValue());
+    }
+
+
+    private static AASSpecificAssetId getSpecificAssetId(SpecificAssetId aasIdentifierPair) {
+
+        AASSpecificAssetId specificAssetIdNode = new AASSpecificAssetId();
+        setSpecificAssetIdData(specificAssetIdNode, aasIdentifierPair);
+        return specificAssetIdNode;
+    }
+}
